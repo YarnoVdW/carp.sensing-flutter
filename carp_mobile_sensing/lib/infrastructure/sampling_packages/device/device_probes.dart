@@ -44,6 +44,18 @@ class BatteryProbe extends StreamProbe {
   }
 }
 
+/// A probe collecting battery information in a configured interval.
+class PeriodicBatteryProbe extends IntervalProbe {
+  final _battery = battery.Battery();
+
+  @override
+  Future<Measurement?> getMeasurement() async {
+    final level = await _battery.batteryLevel;
+    final state = await _battery.batteryState;
+    return Measurement.fromData(BatteryState.fromBatteryState(level, state));
+  }
+}
+
 /// A probe collecting screen events:
 ///  - SCREEN ON
 ///  - SCREEN OFF

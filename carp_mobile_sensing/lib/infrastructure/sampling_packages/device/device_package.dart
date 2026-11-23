@@ -79,13 +79,22 @@ class DeviceSamplingPackage extends SmartphoneSamplingPackage {
           timeType: DataTimeType.POINT,
           dataEventType: DataEventType.ONE_TIME,
         )),
+        DataTypeSamplingScheme(
+            CamsDataTypeMetaData(
+              type: BATTERY_STATE,
+              displayName: "Battery State",
+              timeType: DataTimeType.POINT,
+            ),
+            IntervalSamplingConfiguration(
+              interval: const Duration(minutes: 10),
+            )),
       ]);
 
   @override
   Probe? create(String type) => switch (type) {
         DEVICE_INFORMATION => DeviceProbe(),
         FREE_MEMORY => MemoryProbe(),
-        BATTERY_STATE => BatteryProbe(),
+        BATTERY_STATE => PeriodicBatteryProbe(),
         TIMEZONE => TimezoneProbe(),
         SCREEN_EVENT => (Platform.isAndroid) ? ScreenProbe() : null,
         _ => null,
