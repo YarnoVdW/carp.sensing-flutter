@@ -176,6 +176,12 @@ class ConfigurableLocationProbe extends Probe {
     await _subscription?.cancel();
     return true;
   }
+
+  @override
+  Future<void> onDispose() async {
+    await _subscription?.cancel();
+    if (!oneTimeSampling) await bg.BackgroundGeolocation.stop();
+  }
 }
 
 @pragma('vm:entry-point')
