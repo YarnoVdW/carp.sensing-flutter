@@ -28,7 +28,7 @@ class LocationProbe extends StreamProbe {
 /// will automatically stop after collecting one location.
 class ConfigurableLocationProbe extends Probe {
   LocationSamplingConfiguration? _configuration;
-  StreamSubscription<Measurement>? _subscription;
+  StreamSubscription<bg.Location>? _subscription;
 
   bool get oneTimeSampling => _configuration?.once ?? false;
   LocationService? get settings => deviceManager.configuration;
@@ -47,17 +47,17 @@ class ConfigurableLocationProbe extends Probe {
   }
 
   Future<bg.State>? _backgroundReady;
+  Future<void>? _draining;
+  bool _drainRequested = false;
+  static const int _drainPageSize = 500;
 
   Future<void> _readyBackgroundLocation() async {
-    await bg.BackgroundGeolocation.registerHeadlessTask(
-        backgroundLocationHeadlessTask);
+    final interval = settings?.interval.inMilliseconds;
     await (_backgroundReady ??= bg.BackgroundGeolocation.ready(
       bg.Config(
         app: bg.AppConfig(
           stopOnTerminate: false,
           startOnBoot: true,
-          enableHeadless: true,
-          heartbeatInterval: settings?.interval.inSeconds.toDouble(),
           notification: bg.Notification(
             title: settings?.notificationTitle ?? 'Location Service',
             text: settings?.notificationMessage ??
@@ -75,17 +75,17 @@ class ConfigurableLocationProbe extends Probe {
           logLevel: bg.LogLevel.verbose,
         ),
         activity: const bg.ActivityConfig(
-          activityRecognitionInterval: 10000.0,
-          disableStopDetection: false,
+          activityRecognitionInterval: 5000,
+          disableStopDetection: true,
           stopOnStationary: false,
         ),
         geolocation: bg.GeoConfig(
           distanceFilter: settings?.distance ?? 0,
-          locationUpdateInterval: settings?.interval.inMilliseconds ?? 0,
-          fastestLocationUpdateInterval: 1000,
+          locationUpdateInterval: interval ?? 0,
+          fastestLocationUpdateInterval: interval,
           deferTime: 0,
           disableElasticity: true,
-          stopTimeout: 2,
+          pausesLocationUpdatesAutomatically: false,
           useSignificantChangesOnly: false,
           allowIdenticalLocations: true,
           desiredAccuracy: bg.DesiredAccuracy.high,
@@ -94,23 +94,49 @@ class ConfigurableLocationProbe extends Probe {
     ));
   }
 
-  Stream<Location> _backgroundLocations() {
-    late StreamController<Location> controller;
-    void onLocation(bg.Location location) =>
-        controller.add(_toLocation(location));
-    void onHeartbeat(bg.HeartbeatEvent _) => _recordHeartbeatLocation();
+  Stream<bg.Location> _backgroundLocations() {
+    late StreamController<bg.Location> controller;
+    void onLocation(bg.Location location) => controller.add(location);
 
-    controller = StreamController<Location>(
-      onListen: () {
-        bg.BackgroundGeolocation.onLocation(onLocation);
-        bg.BackgroundGeolocation.onHeartbeat(onHeartbeat);
-      },
-      onCancel: () {
-        bg.BackgroundGeolocation.removeListener(onLocation);
-        bg.BackgroundGeolocation.removeListener(onHeartbeat);
-      },
+    controller = StreamController<bg.Location>(
+      onListen: () => bg.BackgroundGeolocation.onLocation(onLocation),
+      onCancel: () => bg.BackgroundGeolocation.removeListener(onLocation),
     );
     return controller.stream;
+  }
+
+  Future<void> _drainStoredLocations() {
+    _drainRequested = true;
+    return _draining ??= _drain().whenComplete(() => _draining = null);
+  }
+
+  Future<void> _drain() async {
+    while (_drainRequested) {
+      _drainRequested = false;
+      try {
+        List<dynamic> records;
+        do {
+          records = await bg.BackgroundGeolocation.getLocations(
+              bg.LocationQuery(
+                  limit: _drainPageSize, order: bg.LocationQuery.ORDER_ASC));
+          for (final record in records) {
+            final location = bg.Location(record);
+            addMeasurement(_toMeasurement(location));
+            if (!await bg.BackgroundGeolocation.destroyLocation(
+                location.uuid)) {
+              throw StateError('Could not delete location ${location.uuid}');
+            }
+          }
+        } while (records.length == _drainPageSize);
+      } catch (error) {
+        warning('$runtimeType - Error reading stored locations - $error');
+      }
+    }
+  }
+
+  Measurement _toMeasurement(bg.Location location) {
+    final data = _toLocation(location);
+    return Measurement.fromData(data, data.time?.microsecondsSinceEpoch);
   }
 
   Location _toLocation(bg.Location location) {
@@ -138,9 +164,9 @@ class ConfigurableLocationProbe extends Probe {
       // if this is a one-time sampling, just get the location once and return
       if (oneTimeSampling) {
         try {
-          final location =
-              await bg.BackgroundGeolocation.getCurrentPosition(samples: 1);
-          addMeasurement(Measurement.fromData(_toLocation(location)));
+          final location = await bg.BackgroundGeolocation.getCurrentPosition(
+              samples: 1, persist: false);
+          addMeasurement(_toMeasurement(location));
         } catch (error) {
           warning('$runtimeType - Error getting location - $error');
           addError('$runtimeType - Error getting location: $error');
@@ -148,17 +174,18 @@ class ConfigurableLocationProbe extends Probe {
         // automatically stop this probe after it is done collecting the measurement
         Future.delayed(const Duration(seconds: 5), () => stop());
       } else {
-        var stream = _backgroundLocations()
-            .map((location) => Measurement.fromData(location));
-
-        _subscription = stream.listen(
-          (measurement) => addMeasurement(measurement),
+        _subscription = _backgroundLocations().listen(
+          (_) => _drainStoredLocations(),
           onError: (Object error) => addError(error),
         );
 
-        if (!(await bg.BackgroundGeolocation.state).enabled) {
-          await bg.BackgroundGeolocation.start();
+        var state = await bg.BackgroundGeolocation.state;
+        if (!state.enabled) state = await bg.BackgroundGeolocation.start();
+        if (state.isMoving != true) {
+          await bg.BackgroundGeolocation.changePace(true);
         }
+
+        unawaited(_drainStoredLocations());
       }
     }
     return true;
@@ -181,28 +208,5 @@ class ConfigurableLocationProbe extends Probe {
   Future<void> onDispose() async {
     await _subscription?.cancel();
     if (!oneTimeSampling) await bg.BackgroundGeolocation.stop();
-  }
-}
-
-@pragma('vm:entry-point')
-Future<void> backgroundLocationHeadlessTask(bg.HeadlessEvent event) async {
-  if (event.name == bg.Event.HEARTBEAT) await _recordHeartbeatLocation();
-}
-
-Future<void> _recordHeartbeatLocation() async {
-  int? taskId;
-  try {
-    await bg.BackgroundGeolocation.getCurrentPosition(
-        samples: 1, persist: true);
-
-    taskId = await bg.BackgroundGeolocation.startBackgroundTask();
-
-    await Future<void>.delayed(const Duration(seconds: 45));
-  } catch (error) {
-    warning('Background location - Error getting heartbeat location - $error');
-  } finally {
-    if (taskId != null) {
-      await bg.BackgroundGeolocation.stopBackgroundTask(taskId);
-    }
   }
 }
