@@ -53,8 +53,8 @@ class ConfigurableLocationProbe extends Probe {
     await (_backgroundReady ??= bg.BackgroundGeolocation.ready(
       bg.Config(
         app: bg.AppConfig(
-          stopOnTerminate: true,
-          startOnBoot: false,
+          stopOnTerminate: false,
+          startOnBoot: true,
           notification: bg.Notification(
             title: settings?.notificationTitle ?? 'Location Service',
             text: settings?.notificationMessage ??
@@ -70,7 +70,7 @@ class ConfigurableLocationProbe extends Probe {
           logLevel: bg.LogLevel.verbose,
         ),
         activity: const bg.ActivityConfig(
-          activityRecognitionInterval: 5000,
+          activityRecognitionInterval: 0,
           disableStopDetection: true,
           stopOnStationary: false,
         ),
