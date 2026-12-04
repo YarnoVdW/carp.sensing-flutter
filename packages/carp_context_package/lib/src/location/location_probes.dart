@@ -84,6 +84,8 @@ class ConfigurableLocationProbe extends Probe {
           useSignificantChangesOnly: false,
           allowIdenticalLocations: true,
           desiredAccuracy: bg.DesiredAccuracy.high,
+          filter: const bg.LocationFilter(
+              policy: bg.LocationFilterPolicy.passThrough),
         ),
       ),
     ));
