@@ -47,17 +47,14 @@ class ConfigurableLocationProbe extends Probe {
   }
 
   Future<bg.State>? _backgroundReady;
-  Future<void>? _draining;
-  bool _drainRequested = false;
-  static const int _drainPageSize = 500;
 
   Future<void> _readyBackgroundLocation() async {
     final interval = settings?.interval.inMilliseconds;
     await (_backgroundReady ??= bg.BackgroundGeolocation.ready(
       bg.Config(
         app: bg.AppConfig(
-          stopOnTerminate: false,
-          startOnBoot: true,
+          stopOnTerminate: true,
+          startOnBoot: false,
           notification: bg.Notification(
             title: settings?.notificationTitle ?? 'Location Service',
             text: settings?.notificationMessage ??
@@ -66,9 +63,7 @@ class ConfigurableLocationProbe extends Probe {
           ),
         ),
         persistence: const bg.PersistenceConfig(
-          maxDaysToPersist: 30,
-          persistMode: bg.PersistMode.location,
-          disableProviderChangeRecord: true,
+          persistMode: bg.PersistMode.none,
         ),
         logger: const bg.LoggerConfig(
           debug: false,
@@ -103,35 +98,6 @@ class ConfigurableLocationProbe extends Probe {
       onCancel: () => bg.BackgroundGeolocation.removeListener(onLocation),
     );
     return controller.stream;
-  }
-
-  Future<void> _drainStoredLocations() {
-    _drainRequested = true;
-    return _draining ??= _drain().whenComplete(() => _draining = null);
-  }
-
-  Future<void> _drain() async {
-    while (_drainRequested) {
-      _drainRequested = false;
-      try {
-        List<dynamic> records;
-        do {
-          records = await bg.BackgroundGeolocation.getLocations(
-              bg.LocationQuery(
-                  limit: _drainPageSize, order: bg.LocationQuery.ORDER_ASC));
-          for (final record in records) {
-            final location = bg.Location(record);
-            addMeasurement(_toMeasurement(location));
-            if (!await bg.BackgroundGeolocation.destroyLocation(
-                location.uuid)) {
-              throw StateError('Could not delete location ${location.uuid}');
-            }
-          }
-        } while (records.length == _drainPageSize);
-      } catch (error) {
-        warning('$runtimeType - Error reading stored locations - $error');
-      }
-    }
   }
 
   Measurement _toMeasurement(bg.Location location) {
@@ -175,7 +141,7 @@ class ConfigurableLocationProbe extends Probe {
         Future.delayed(const Duration(seconds: 5), () => stop());
       } else {
         _subscription = _backgroundLocations().listen(
-          (_) => _drainStoredLocations(),
+          (location) => addMeasurement(_toMeasurement(location)),
           onError: (Object error) => addError(error),
         );
 
@@ -184,8 +150,6 @@ class ConfigurableLocationProbe extends Probe {
         if (state.isMoving != true) {
           await bg.BackgroundGeolocation.changePace(true);
         }
-
-        unawaited(_drainStoredLocations());
       }
     }
     return true;
