@@ -44,6 +44,7 @@ Location _$LocationFromJson(Map<String, dynamic> json) => Location(
           (json['elapsedRealtimeUncertaintyNanos'] as num?)?.toDouble(),
       satellites: (json['satellites'] as num?)?.toInt(),
       provider: json['provider'] as String?,
+      source: json['source'] as String?,
     )
       ..$type = json['__type'] as String?
       ..sensorSpecificData = json['sensorSpecificData'] == null
@@ -72,12 +73,16 @@ Map<String, dynamic> _$LocationToJson(Location instance) => <String, dynamic>{
         'elapsedRealtimeUncertaintyNanos': value,
       if (instance.satellites case final value?) 'satellites': value,
       if (instance.provider case final value?) 'provider': value,
+      if (instance.source case final value?) 'source': value,
     };
 
 LocationSamplingConfiguration _$LocationSamplingConfigurationFromJson(
         Map<String, dynamic> json) =>
     LocationSamplingConfiguration(
       once: json['once'] as bool? ?? false,
+      implementation: $enumDecodeNullable(
+              _$LocationImplementationEnumMap, json['implementation']) ??
+          LocationImplementation.transistorsoft,
     )..$type = json['__type'] as String?;
 
 Map<String, dynamic> _$LocationSamplingConfigurationToJson(
@@ -85,7 +90,15 @@ Map<String, dynamic> _$LocationSamplingConfigurationToJson(
     <String, dynamic>{
       if (instance.$type case final value?) '__type': value,
       'once': instance.once,
+      'implementation':
+          _$LocationImplementationEnumMap[instance.implementation]!,
     };
+
+const _$LocationImplementationEnumMap = {
+  LocationImplementation.transistorsoft: 'transistorsoft',
+  LocationImplementation.legacy: 'legacy',
+  LocationImplementation.both: 'both',
+};
 
 Weather _$WeatherFromJson(Map<String, dynamic> json) => Weather()
   ..$type = json['__type'] as String?

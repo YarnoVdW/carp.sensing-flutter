@@ -10,12 +10,19 @@ part of '../../carp_context_package.dart';
 ///   ..overrideSamplingConfiguration = LocationSamplingConfiguration(once: true),
 /// ```
 ///
+enum LocationImplementation { transistorsoft, legacy, both }
+
 @JsonSerializable(includeIfNull: false, explicitToJson: true)
 class LocationSamplingConfiguration extends SamplingConfiguration {
   /// Should the location be sampled only once?
   bool once = false;
 
-  LocationSamplingConfiguration({this.once = false}) : super();
+  LocationImplementation implementation = LocationImplementation.transistorsoft;
+
+  LocationSamplingConfiguration({
+    this.once = false,
+    this.implementation = LocationImplementation.transistorsoft,
+  }) : super();
 
   @override
   Map<String, dynamic> toJson() => _$LocationSamplingConfigurationToJson(this);

@@ -65,6 +65,8 @@ class Location extends Geolocation {
   /// Only available on Android. Deprecated in API level 31.
   String? provider;
 
+  String? source;
+
   Location({
     super.latitude,
     super.longitude,
@@ -81,6 +83,7 @@ class Location extends Geolocation {
     this.elapsedRealtimeUncertaintyNanos,
     this.satellites,
     this.provider,
+    this.source,
   }) : super();
 
   /// Create a [Location] object based on a [LocationData] from the `location` plugin.

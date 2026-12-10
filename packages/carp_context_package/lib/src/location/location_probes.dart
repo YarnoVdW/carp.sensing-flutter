@@ -29,8 +29,13 @@ class LocationProbe extends StreamProbe {
 class ConfigurableLocationProbe extends Probe {
   LocationSamplingConfiguration? _configuration;
   StreamSubscription<void>? _subscription;
+  StreamSubscription<Measurement>? _legacySubscription;
 
   bool get oneTimeSampling => _configuration?.once ?? false;
+  LocationImplementation get implementation =>
+      _configuration?.implementation ?? LocationImplementation.transistorsoft;
+  bool get useTransistorsoft => implementation != LocationImplementation.legacy;
+  bool get useLegacy => implementation != LocationImplementation.transistorsoft;
   LocationService? get settings => deviceManager.configuration;
 
   @override
@@ -185,60 +190,96 @@ class ConfigurableLocationProbe extends Probe {
       headingAccuracy: valid(coords.headingAccuracy),
       time: DateTime.tryParse('${location.timestamp}'),
       isMock: location.mock,
+      source: 'transistorsoft',
     );
   }
 
   @override
   Future<bool> onStart() async {
     if (await requestPermissions()) {
-      await _readyBackgroundLocation();
-      // if this is a one-time sampling, just get the location once and return
+      await Future.wait([
+        if (useTransistorsoft) _startTransistorsoft(),
+        if (useLegacy) _startLegacy(),
+      ]);
       if (oneTimeSampling) {
-        try {
-          final location = await bg.BackgroundGeolocation.getCurrentPosition(
-              samples: 1, persist: false);
-          addMeasurement(_toMeasurement(location));
-        } catch (error) {
-          warning('$runtimeType - Error getting location - $error');
-          addError('$runtimeType - Error getting location: $error');
-        }
-        // automatically stop this probe after it is done collecting the measurement
         Future.delayed(const Duration(seconds: 5), () => stop());
-      } else {
-        _subscription = _backgroundEvents().listen(
-          (_) => _drainStoredLocations(),
-          onError: (Object error) => addError(error),
-        );
-
-        var state = await bg.BackgroundGeolocation.state;
-        if (!state.enabled) state = await bg.BackgroundGeolocation.start();
-        if (state.isMoving != true) {
-          await bg.BackgroundGeolocation.changePace(true);
-        }
-
-        unawaited(_drainStoredLocations());
       }
     }
     return true;
   }
 
+  Future<void> _startTransistorsoft() async {
+    await _readyBackgroundLocation();
+    // if this is a one-time sampling, just get the location once and return
+    if (oneTimeSampling) {
+      try {
+        final location = await bg.BackgroundGeolocation.getCurrentPosition(
+            samples: 1, persist: false);
+        addMeasurement(_toMeasurement(location));
+      } catch (error) {
+        warning('$runtimeType - Error getting location - $error');
+        addError('$runtimeType - Error getting location: $error');
+      }
+    } else {
+      _subscription = _backgroundEvents().listen(
+        (_) => _drainStoredLocations(),
+        onError: (Object error) => addError(error),
+      );
+
+      var state = await bg.BackgroundGeolocation.state;
+      if (!state.enabled) state = await bg.BackgroundGeolocation.start();
+      if (state.isMoving != true) {
+        await bg.BackgroundGeolocation.changePace(true);
+      }
+
+      unawaited(_drainStoredLocations());
+    }
+  }
+
+  Future<void> _startLegacy() async {
+    if (oneTimeSampling) {
+      try {
+        final location = await deviceManager.manager.getLocation();
+        addMeasurement(Measurement.fromData(location));
+      } catch (error) {
+        warning('$runtimeType - Error getting location - $error');
+        addError('$runtimeType - Error getting location: $error');
+      }
+    } else {
+      var stream = deviceManager.manager.onLocationChanged
+          .map((location) => Measurement.fromData(location));
+
+      _legacySubscription = stream.listen(
+        (measurement) => addMeasurement(measurement),
+        onError: (Object error) => addError(error),
+      );
+    }
+  }
+
   @override
   Future<bool> onStop() async {
     await _subscription?.cancel();
-    if (!oneTimeSampling) await bg.BackgroundGeolocation.stop();
+    await _legacySubscription?.cancel();
+    if (useTransistorsoft && !oneTimeSampling) {
+      await bg.BackgroundGeolocation.stop();
+    }
     return true;
   }
 
   @override
   Future<bool> onRestart() async {
     await _subscription?.cancel();
+    await _legacySubscription?.cancel();
     return true;
   }
 
   @override
   Future<void> onDispose() async {
     await _subscription?.cancel();
-    if (!oneTimeSampling) await bg.BackgroundGeolocation.stop();
+    await _legacySubscription?.cancel();
+    if (useTransistorsoft && !oneTimeSampling) {
+      await bg.BackgroundGeolocation.stop();
+    }
   }
 }
 
