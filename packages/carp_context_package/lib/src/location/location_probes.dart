@@ -28,7 +28,7 @@ class LocationProbe extends StreamProbe {
 /// will automatically stop after collecting one location.
 class ConfigurableLocationProbe extends Probe {
   LocationSamplingConfiguration? _configuration;
-  StreamSubscription<bg.Location>? _subscription;
+  StreamSubscription<void>? _subscription;
 
   bool get oneTimeSampling => _configuration?.once ?? false;
   LocationService? get settings => deviceManager.configuration;
@@ -52,12 +52,16 @@ class ConfigurableLocationProbe extends Probe {
   static const int _drainPageSize = 500;
 
   Future<void> _readyBackgroundLocation() async {
-    final interval = settings?.interval.inMilliseconds;
+    final interval = settings?.interval;
+    await bg.BackgroundGeolocation.registerHeadlessTask(
+        backgroundLocationHeadlessTask);
     await (_backgroundReady ??= bg.BackgroundGeolocation.ready(
       bg.Config(
         app: bg.AppConfig(
           stopOnTerminate: false,
           startOnBoot: true,
+          enableHeadless: true,
+          heartbeatInterval: interval?.inSeconds.toDouble(),
           notification: bg.Notification(
             title: settings?.notificationTitle ?? 'Location Service',
             text: settings?.notificationMessage ??
@@ -76,16 +80,15 @@ class ConfigurableLocationProbe extends Probe {
         ),
         activity: const bg.ActivityConfig(
           activityRecognitionInterval: 0,
-          disableStopDetection: true,
+          disableStopDetection: false,
           stopOnStationary: false,
         ),
         geolocation: bg.GeoConfig(
-          distanceFilter: settings?.distance ?? 0,
-          locationUpdateInterval: interval ?? 0,
-          fastestLocationUpdateInterval: interval,
+          distanceFilter: 0,
+          locationUpdateInterval: interval?.inMilliseconds ?? 0,
+          fastestLocationUpdateInterval: interval?.inMilliseconds,
           deferTime: 0,
           disableElasticity: true,
-          pausesLocationUpdatesAutomatically: false,
           useSignificantChangesOnly: false,
           allowIdenticalLocations: true,
           desiredAccuracy: bg.DesiredAccuracy.high,
@@ -96,13 +99,23 @@ class ConfigurableLocationProbe extends Probe {
     ));
   }
 
-  Stream<bg.Location> _backgroundLocations() {
-    late StreamController<bg.Location> controller;
-    void onLocation(bg.Location location) => controller.add(location);
+  Stream<void> _backgroundEvents() {
+    late StreamController<void> controller;
+    void onLocation(bg.Location _) => controller.add(null);
+    Future<void> onHeartbeat(bg.HeartbeatEvent _) async {
+      await _recordHeartbeatLocation();
+      controller.add(null);
+    }
 
-    controller = StreamController<bg.Location>(
-      onListen: () => bg.BackgroundGeolocation.onLocation(onLocation),
-      onCancel: () => bg.BackgroundGeolocation.removeListener(onLocation),
+    controller = StreamController<void>(
+      onListen: () {
+        bg.BackgroundGeolocation.onLocation(onLocation);
+        bg.BackgroundGeolocation.onHeartbeat(onHeartbeat);
+      },
+      onCancel: () {
+        bg.BackgroundGeolocation.removeListener(onLocation);
+        bg.BackgroundGeolocation.removeListener(onHeartbeat);
+      },
     );
     return controller.stream;
   }
@@ -192,7 +205,7 @@ class ConfigurableLocationProbe extends Probe {
         // automatically stop this probe after it is done collecting the measurement
         Future.delayed(const Duration(seconds: 5), () => stop());
       } else {
-        _subscription = _backgroundLocations().listen(
+        _subscription = _backgroundEvents().listen(
           (_) => _drainStoredLocations(),
           onError: (Object error) => addError(error),
         );
@@ -226,5 +239,25 @@ class ConfigurableLocationProbe extends Probe {
   Future<void> onDispose() async {
     await _subscription?.cancel();
     if (!oneTimeSampling) await bg.BackgroundGeolocation.stop();
+  }
+}
+
+@pragma('vm:entry-point')
+Future<void> backgroundLocationHeadlessTask(bg.HeadlessEvent event) async {
+  if (event.name == bg.Event.HEARTBEAT) await _recordHeartbeatLocation();
+}
+
+Future<void> _recordHeartbeatLocation() async {
+  int? taskId;
+  try {
+    taskId = await bg.BackgroundGeolocation.startBackgroundTask();
+    await bg.BackgroundGeolocation.getCurrentPosition(
+        samples: 1, persist: true);
+  } catch (error) {
+    warning('Background location - Error getting heartbeat location - $error');
+  } finally {
+    if (taskId != null) {
+      await bg.BackgroundGeolocation.stopBackgroundTask(taskId);
+    }
   }
 }
