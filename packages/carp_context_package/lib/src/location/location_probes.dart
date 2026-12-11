@@ -66,7 +66,7 @@ class ConfigurableLocationProbe extends Probe {
           stopOnTerminate: false,
           startOnBoot: true,
           enableHeadless: true,
-          heartbeatInterval: interval?.inSeconds.toDouble(),
+          heartbeatInterval: 60,
           notification: bg.Notification(
             title: settings?.notificationTitle ?? 'Location Service',
             text: settings?.notificationMessage ??
@@ -91,7 +91,7 @@ class ConfigurableLocationProbe extends Probe {
         geolocation: bg.GeoConfig(
           distanceFilter: 0,
           locationUpdateInterval: interval?.inMilliseconds ?? 0,
-          fastestLocationUpdateInterval: interval?.inMilliseconds,
+          fastestLocationUpdateInterval: 10000,
           deferTime: 0,
           disableElasticity: true,
           useSignificantChangesOnly: false,
@@ -291,9 +291,10 @@ Future<void> backgroundLocationHeadlessTask(bg.HeadlessEvent event) async {
 Future<void> _recordHeartbeatLocation() async {
   int? taskId;
   try {
-    taskId = await bg.BackgroundGeolocation.startBackgroundTask();
     await bg.BackgroundGeolocation.getCurrentPosition(
         samples: 1, persist: true);
+    taskId = await bg.BackgroundGeolocation.startBackgroundTask();
+    await Future<void>.delayed(const Duration(seconds: 45));
   } catch (error) {
     warning('Background location - Error getting heartbeat location - $error');
   } finally {
